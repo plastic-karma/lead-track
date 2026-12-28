@@ -56,6 +56,20 @@ struct MetricRecorder {
         onQuickLog()
     }
 
+    func logOneForUndo() throws -> UUID? {
+        let id = try withAnimation(Self.animation) {
+            try SessionService.logQuickCount(for: metric, in: modelContext, at: day ?? .now)
+        }
+        onQuickLog()
+        return id
+    }
+
+    func undoOne(_ id: UUID) throws -> Bool {
+        try withAnimation(Self.animation) {
+            try SessionService.undoQuickCount(id, for: metric, in: modelContext, at: day ?? .now)
+        }
+    }
+
     func toggleDone() {
         withAnimation(Self.animation) {
             SessionService.toggleBinaryDay(for: metric, in: modelContext, at: day ?? .now)

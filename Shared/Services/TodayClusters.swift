@@ -269,7 +269,7 @@ extension TodayGrouping {
         return "\(amount) remaining"
     }
 
-    /// The done stub's testimony, from the day's sessions: "all done ·
+    /// The done stub's testimony, from the day's sessions: "All done ·
     /// 3m 12s reading · scripture kept" — one fragment per met metric.
     static func doneSummary(
         for metrics: [Metric],
@@ -279,7 +279,7 @@ extension TodayGrouping {
         let fragments = metrics
             .filter { metricState($0, now: now, calendar: calendar) == .done }
             .map { doneFragment($0, now: now, calendar: calendar) }
-        return (["all done"] + fragments).joined(separator: " · ")
+        return (["All done"] + fragments).joined(separator: " · ")
     }
 
     private static func doneFragment(_ metric: Metric, now: Date, calendar: Calendar) -> String {
@@ -288,12 +288,12 @@ extension TodayGrouping {
         case .binary:
             return "\(metric.name.lowercased()) kept"
         case .duration:
-            return "\(DurationFormatter.format(total)) \(metric.name.lowercased())"
+            let duration = total >= 60 && total.truncatingRemainder(dividingBy: 60) == 0 && total < 3600
+                ? DurationFormatter.compact(total) : DurationFormatter.format(total)
+            return "\(duration) \(metric.name.lowercased())"
         case .count:
-            guard let unit = metric.unit, !unit.isEmpty else {
-                return "\(Int(total)) \(metric.name.lowercased())"
-            }
-            return "\(Int(total)) \(unit)"
+            let unit = metric.unit.flatMap { $0.isEmpty ? nil : $0 } ?? metric.name.lowercased()
+            return ValueFormatter.format(total, type: .count, unit: unit)
         }
     }
 }

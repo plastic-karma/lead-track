@@ -12,11 +12,8 @@ appStoreConnect:
   appID: "6761788241"
   locale: en-US
   testNotes: >-
-    Refines the Today screen with aligned headings, compact day navigation,
-    clearer light-mode controls and a visible Log Effort action. Check light
-    and dark appearance and larger text sizes. With every group collapsed,
-    open Log Effort, record a count or duration and mark/undo a binary habit;
-    verify configured Log +1 behavior. Browse an earlier day and check that
-    entries land on that day, then return to Today. Cancel an entry and confirm
-    no record was added. Health-linked and archived metrics must not appear in
-    the picker. Check ordinary timers, widgets, Watch sync and vault sync.
+    Browse to yesterday and an older date. Check the heading and Log button
+    agree with the day in the sheet. Try Log +1 twice with haptics off and
+    undo once. Confirm the first count remains and VoiceOver reads the new
+    total. Check fractional units and long group names at large text sizes.
+    Verify binary habits, timers, widgets, sharing, Watch and vault sync.
