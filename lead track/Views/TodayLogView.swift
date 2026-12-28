@@ -8,8 +8,9 @@ struct TodayLogButton: View {
     @State private var showingLog = false
 
     var body: some View {
+        let labels = TodayGrouping.DayLabels(daysBack: daysBack)
         Button { showingLog = true } label: {
-            Label("Log Effort", systemImage: "square.and.pencil")
+            Label(labels.logTitle, systemImage: "square.and.pencil")
                 .font(.headline)
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 4)
@@ -17,7 +18,7 @@ struct TodayLogButton: View {
         .prominentCapsuleButtonStyle()
         .tint(MetricColor.copper.prominentColor)
         .sheet(isPresented: $showingLog) {
-            TodayLogView(day: daysBack == 0 ? nil : TodayGrouping.day(back: daysBack))
+            TodayLogView(day: daysBack == 0 ? nil : labels.date)
         }
     }
 }
@@ -58,19 +59,38 @@ private struct TodayLogMetricRow: View {
     let day: Date?
     @State private var showingEntry = false
     @State private var quickLogTrigger = false
+    @State private var lastCountID: UUID?
+    @State private var saveFailed = false
 
     var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            recordButton
+            if let id = lastCountID, isQuickCount {
+                Button {
+                    undo(id)
+                } label: {
+                    Label("Undo +1", systemImage: "arrow.uturn.backward")
+                        .font(.subheadline.weight(.medium))
+                        .frame(minHeight: 44)
+                }
+                .buttonStyle(.borderless)
+                .padding(.leading, 42)
+                .accessibilityLabel("Undo last +1 for \(metric.name)")
+            }
+        }
+        .alert("Couldn’t save this change", isPresented: $saveFailed) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text("Your previous total is unchanged. Please try again.")
+        }
+    }
+
+    private var recordButton: some View {
         Button(action: record) {
             HStack(spacing: 12) {
                 MetricIcon(systemName: metric.displayIcon, tint: metric.displayColor, size: 30)
                     .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(metric.name)
-                        .font(.headline)
-                    Text(actionTitle)
-                        .font(.subheadline)
-                        .foregroundStyle(.primary)
-                }
+                description
                 Spacer(minLength: 8)
                 Image(systemName: isDone ? "checkmark.circle.fill" : "plus.circle")
                     .font(.title3)
@@ -88,6 +108,31 @@ private struct TodayLogMetricRow: View {
             }
         }
         .sensoryFeedback(.increase, trigger: quickLogTrigger)
+    }
+
+    private var description: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(metric.name)
+                .font(.headline)
+            if isQuickCount {
+                Text(countSummary)
+                    .font(.subheadline.monospacedDigit())
+                    .foregroundStyle(.secondary)
+            }
+            Text(actionTitle)
+                .font(.subheadline)
+                .foregroundStyle(.primary)
+        }
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private var isQuickCount: Bool {
+        metric.measurementType == .count && metric.logsOneUnitImmediately
+    }
+
+    private var countSummary: String {
+        let total = SessionStatistics.todayTotal(from: metric.sessions, now: day ?? .now)
+        return ValueFormatter.format(total, type: .count, unit: metric.unit) + " logged"
     }
 
     private var isDone: Bool {
@@ -115,9 +160,30 @@ private struct TodayLogMetricRow: View {
         case .binary:
             recorder.toggleDone()
         case .count where metric.logsOneUnitImmediately:
-            recorder.logOne()
+            do {
+                lastCountID = try recorder.logOneForUndo()
+                announceTotal()
+            } catch {
+                saveFailed = true
+            }
         default:
             showingEntry = true
         }
+    }
+
+    private func undo(_ id: UUID) {
+        guard lastCountID == id else { return }
+        do {
+            let removed = try recorder.undoOne(id)
+            lastCountID = nil
+            if removed { announceTotal() }
+        } catch {
+            saveFailed = true
+        }
+    }
+
+    private func announceTotal() {
+        let date = day?.formatted(date: .abbreviated, time: .omitted) ?? "Today"
+        AccessibilityNotification.Announcement("\(metric.name), \(countSummary), \(date)").post()
     }
 }

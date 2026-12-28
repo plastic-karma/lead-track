@@ -98,6 +98,31 @@ struct TodayClusterPastDayTests {
         calendar.component(.weekday, from: day)
     }
 
+    @Test
+    func logLabelsFollowTheBrowsedDay() {
+        let today = TodayGrouping.DayLabels(daysBack: 0, now: anchor)
+        #expect(today.title == "Today")
+        #expect(today.logTitle == "Log Effort")
+        let yesterday = TodayGrouping.DayLabels(daysBack: 1, now: anchor)
+        #expect(yesterday.title == "Yesterday")
+        #expect(yesterday.logTitle == "Log for yesterday")
+        #expect(yesterday.date == date(1))
+        let earlier = TodayGrouping.DayLabels(daysBack: 365, now: anchor)
+        let fullDate = date(365).formatted(.dateTime.month(.abbreviated).day().year())
+        #expect(earlier.title == fullDate)
+        #expect(earlier.logTitle == "Log for \(fullDate)")
+        #expect(earlier.detail == date(365).formatted(.dateTime.weekday(.wide)))
+    }
+
+    @Test
+    func foldedSummaryKeepsSecondsUnlessTheMinuteIsExact() {
+        let walk = makeMetric("Walking", dailyGoal: 60)
+        log(walk, daysAgo: 2, seconds: 1800)
+        log(walk, daysAgo: 1, seconds: 1801)
+        #expect(TodayGrouping.doneSummary(for: [walk], now: date(2)) == "All done · 30m walking")
+        #expect(TodayGrouping.doneSummary(for: [walk], now: date(1)) == "All done · 30m 01s walking")
+    }
+
     // MARK: - Browsed-day classification
 
     @Test
@@ -144,6 +169,8 @@ struct TodayClusterPastDayTests {
         let reading = makeMetric("Reading", dailyGoal: 180)
         log(reading, daysAgo: 3, seconds: 102)
 
+        #expect(TodayGrouping.openSummary(for: [reading], now: date(3)) == "1m 18s remaining")
+        #expect(TodayGrouping.openSummary(for: [reading], now: anchor) == "3m 00s remaining")
         #expect(TodayGrouping.remainingToday(for: reading, now: date(3)) == 78)
         #expect(TodayGrouping.remainingToday(for: reading) == 180)
     }
@@ -153,7 +180,7 @@ struct TodayClusterPastDayTests {
         let reading = makeMetric("Reading", dailyGoal: 180)
         log(reading, daysAgo: 1, seconds: 192)
 
-        #expect(TodayGrouping.doneSummary(for: [reading], now: date(1)) == "all done · 3m 12s reading")
+        #expect(TodayGrouping.doneSummary(for: [reading], now: date(1)) == "All done · 3m 12s reading")
     }
 
     // MARK: - Intentions stay on the living week

@@ -71,7 +71,7 @@ private struct ClusterCardHeader: View {
                 Text(why)
                     .font(.caption2)
                     .foregroundStyle(.secondary)
-                    .lineLimit(1)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             Image(systemName: "chevron.down")
                 .font(.caption2.weight(.semibold))
@@ -166,30 +166,57 @@ struct ClusterHeaderLabel<Trailing: View>: View {
     var bottomPadding: CGFloat = 10
     @ViewBuilder var trailing: Trailing
 
+    @Environment(\.dynamicTypeSize) private var typeSize
+
     var body: some View {
+        Group {
+            if typeSize >= .xxLarge {
+                wrappedHeader
+            } else {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 8) {
+                        identity.fixedSize()
+                        Spacer(minLength: 8)
+                        HStack(spacing: 8) { trailing }.fixedSize()
+                    }
+                    wrappedHeader
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+        .padding(.top, 12)
+        .padding(.bottom, bottomPadding)
+        .contentShape(Rectangle())
+    }
+
+    private var wrappedHeader: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            identity
+            HStack(spacing: 8) { trailing }
+        }
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private var identity: some View {
         HStack(spacing: 8) {
             if let icon {
                 Image(systemName: icon)
                     .font(.caption)
                     .foregroundStyle(iconTint)
+                    .accessibilityHidden(true)
             }
             Text(title)
                 .font(.caption.weight(.semibold))
                 .textCase(.uppercase)
                 .kerning(0.5)
                 .foregroundStyle(titleTint)
-                .lineLimit(1)
+                .fixedSize(horizontal: false, vertical: true)
             if aspiration?.isArchived == true {
                 Text("Set aside")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
-            Spacer(minLength: 8)
-            trailing
         }
-        .padding(.top, 12)
-        .padding(.bottom, bottomPadding)
-        .contentShape(Rectangle())
     }
 }
 

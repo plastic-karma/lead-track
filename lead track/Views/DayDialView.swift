@@ -35,17 +35,17 @@ private struct DayDialNavigation: View {
             HStack(alignment: .center, spacing: 12) {
                 title.fixedSize()
                 Spacer(minLength: 8)
-                controls
+                controls.fixedSize()
             }
             VStack(alignment: .leading, spacing: 4) {
-                title
+                title.fixedSize(horizontal: false, vertical: true)
                 controls
             }
         }
     }
 
     private var title: some View {
-        Text("Today")
+        Text(TodayGrouping.DayLabels(daysBack: daysBack).title)
             .font(.largeTitle.bold())
             .accessibilityAddTraits(.isHeader)
     }
@@ -53,11 +53,11 @@ private struct DayDialNavigation: View {
     private var controls: some View {
         HStack(spacing: 4) {
             if !isToday {
-                Button("Today") { daysBack = 0 }
+                Button("Back to today") { daysBack = 0 }
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(.primary)
                     .frame(minHeight: 44)
-                    .accessibilityLabel("Return to Today")
+                    .accessibilityLabel("Back to today")
             }
             chevron("chevron.left", label: "Earlier day") {
                 daysBack += 1
@@ -100,7 +100,7 @@ private struct DayDialHero: View {
                 SegmentedGoalDial(arcs: arcs)
             }
             VStack(alignment: .leading, spacing: 8) {
-                Text(day, format: .dateTime.weekday(.wide).month(.wide).day())
+                Text(TodayGrouping.DayLabels(daysBack: daysBack).detail)
                     .font(.title2.weight(.bold))
                     .fontDesign(.serif)
                     .tracking(-0.2)
@@ -121,8 +121,7 @@ private struct DayDialHero: View {
 
     /// Today keeps its streak line; a browsed earlier day reads how its
     /// goals closed instead.
-    @ViewBuilder
-    private var subtitleLine: some View {
+    @ViewBuilder private var subtitleLine: some View {
         if isToday {
             streakLine
         } else {
@@ -159,8 +158,7 @@ private extension DayDialHero {
     /// The browsed day's quiet reading where today's streak line stands: how
     /// that day's goals closed. Days without an active goal stay bare — the
     /// date alone carries them.
-    @ViewBuilder
-    private var pastDayLine: some View {
+    @ViewBuilder private var pastDayLine: some View {
         let summary = GoalSummary.daily(for: metrics, now: day)
         if summary.hasGoals {
             Text(summary.isComplete ? "Every goal held." : "\(summary.met) of \(summary.total) held")
@@ -176,8 +174,7 @@ private extension DayDialHero {
     /// A warm one-line anchor under the date: lead with the best streak the
     /// user has going — noting when today already held — otherwise a gentle
     /// invitation to begin.
-    @ViewBuilder
-    private var streakLine: some View {
+    @ViewBuilder private var streakLine: some View {
         let streak = bestStreak
         if streak >= 2 {
             HStack(spacing: 6) {

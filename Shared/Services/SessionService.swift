@@ -170,29 +170,6 @@ enum SessionService {
             .min()
     }
 
-    @discardableResult
-    static func logCount(
-        _ value: Double,
-        for metric: Metric,
-        project: Project? = nil,
-        in context: ModelContext,
-        at timestamp: Date = .now
-    ) -> Session {
-        let project = project ?? metric.defaultProject
-        let logged = min(timestamp, .now)
-        let session = Session(
-            metric: metric,
-            project: project,
-            startedAt: logged,
-            endedAt: logged,
-            value: value
-        )
-        context.insert(session)
-        commit(context)
-        rescheduleNotifications(for: metric)
-        return session
-    }
-
     /// Marks today done for a binary metric, or clears it when the day was
     /// already done — the toggle behind the check-off button. Binary metrics
     /// keep at most one completed session per day; `at` lets watch actions
@@ -414,5 +391,82 @@ enum SessionService {
             }
         }
         #endif
+    }
+}
+
+// MARK: - Count recording
+
+extension SessionService {
+    @discardableResult
+    static func logCount(
+        _ value: Double,
+        for metric: Metric,
+        project: Project? = nil,
+        in context: ModelContext,
+        at timestamp: Date = .now
+    ) -> Session {
+        let session = countSession(value, for: metric, project: project, at: timestamp)
+        context.insert(session)
+        commit(context)
+        rescheduleNotifications(for: metric)
+        return session
+    }
+
+    private static func countSession(
+        _ value: Double,
+        for metric: Metric,
+        project: Project?,
+        at timestamp: Date
+    ) -> Session {
+        let logged = min(timestamp, .now)
+        return Session(
+            metric: metric,
+            project: project ?? metric.defaultProject,
+            startedAt: logged,
+            endedAt: logged,
+            value: value
+        )
+    }
+
+    /// Only offer Undo after a successful save. A failed insert must not
+    /// linger in the context and be retried by a later autosave.
+    static func logQuickCount(
+        for metric: Metric,
+        in context: ModelContext,
+        at timestamp: Date
+    ) throws -> UUID? {
+        let session = countSession(1, for: metric, project: nil, at: timestamp)
+        context.insert(session)
+        do {
+            try context.save()
+        } catch {
+            context.delete(session)
+            throw error
+        }
+        rescheduleNotifications(for: metric)
+        return session.stableID
+    }
+
+    /// Limit Undo to the exact +1 for this metric on the displayed day.
+    /// A second press or an intervening edit must never consume another log.
+    static func undoQuickCount(
+        _ id: UUID,
+        for metric: Metric,
+        in context: ModelContext,
+        at timestamp: Date
+    ) throws -> Bool {
+        let entries = try completedSessions(for: metric, on: timestamp, in: context)
+        guard let entry = entries.first(where: { $0.stableID == id && $0.value == 1 }) else { return false }
+        // Isolate this deletion so a rollback cannot discard other pending edits.
+        if context.hasChanges { try context.save() }
+        context.delete(entry)
+        do {
+            try context.save()
+        } catch {
+            context.rollback()
+            throw error
+        }
+        rescheduleNotifications(for: metric)
+        return true
     }
 }

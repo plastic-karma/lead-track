@@ -47,6 +47,24 @@ struct PastDayRecordingTests {
     }
 
     @Test
+    func quickCountUndoIsScopedToOneSavedEntry() throws {
+        let metric = try makeMetric(type: .count)
+        let other = try makeMetric(type: .count)
+        let prior = try SessionService.logQuickCount(for: metric, in: context, at: browsed)
+        let target = try #require(try SessionService.logQuickCount(for: metric, in: context, at: browsed))
+        let later = try SessionService.logQuickCount(for: metric, in: context, at: browsed)
+        #expect(try !SessionService.undoQuickCount(target, for: other, in: context, at: browsed))
+        #expect(try !SessionService.undoQuickCount(target, for: metric, in: context, at: anchor))
+        #expect(try SessionService.undoQuickCount(target, for: metric, in: context, at: browsed))
+        #expect(try !SessionService.undoQuickCount(target, for: metric, in: context, at: browsed))
+        #expect(!context.hasChanges)
+        let saved = try ModelContext(container).fetch(FetchDescriptor<Session>()).map(\.stableID)
+        #expect(saved.count == 2)
+        #expect(saved.contains(prior))
+        #expect(saved.contains(later))
+    }
+
+    @Test
     func backdatedDurationLandsOnTheBrowsedDay() throws {
         let metric = try makeMetric(type: .duration)
 

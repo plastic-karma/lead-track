@@ -189,6 +189,28 @@ struct TodayClusterReadingTests {
     // MARK: - Testimony & remainders
 
     @Test
+    func completedCountsKeepFractionsWithAndWithoutUnits() {
+        let water = makeMetric("Water", type: .count, dailyGoal: 0.5)
+        water.unit = "L"
+        logToday(water, value: 0.5)
+        let laps = makeMetric("Laps", type: .count, dailyGoal: 1)
+        logToday(laps, value: 1.25)
+
+        let half = ValueFormatter.formatShort(0.5, type: .count)
+        let distance = ValueFormatter.formatShort(1.25, type: .count)
+        #expect(TodayGrouping.doneSummary(for: [water, laps], now: anchor) == "All done · \(half) L · \(distance) laps")
+    }
+
+    @Test
+    func foldedSummaryDistinguishesAmountsFromOpenMetrics() {
+        let laps = makeMetric("Laps", type: .count, dailyGoal: 3)
+        logToday(laps, value: 1)
+        let walk = makeMetric("Walk", type: .binary)
+        #expect(TodayGrouping.openSummary(for: [laps], now: anchor) == "Laps: 2 remaining")
+        #expect(TodayGrouping.openSummary(for: [laps, walk], now: anchor) == "To do: 2")
+    }
+
+    @Test
     func doneSummaryReadsTheDaysSessions() {
         let reading = makeMetric("Reading", dailyGoal: 180)
         logToday(reading, seconds: 192)
@@ -197,7 +219,7 @@ struct TodayClusterReadingTests {
 
         let summary = TodayGrouping.doneSummary(for: [reading, scripture])
 
-        #expect(summary == "all done · 3m 12s reading · read scripture kept")
+        #expect(summary == "All done · 3m 12s reading · read scripture kept")
     }
 
     @Test

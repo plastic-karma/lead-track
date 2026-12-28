@@ -63,3 +63,40 @@ enum TodayGrouping {
         calendar.date(byAdding: .day, value: -back, to: now) ?? now
     }
 }
+
+extension TodayGrouping {
+    /// Use the same calendar day in the heading, action and sheet.
+    struct DayLabels {
+        let daysBack: Int
+        let date: Date
+
+        init(daysBack: Int, now: Date = .now) {
+            self.daysBack = daysBack
+            date = TodayGrouping.day(back: daysBack, now: now)
+        }
+
+        var title: String {
+            switch daysBack {
+            case 0: "Today"
+            case 1: "Yesterday"
+            default: date.formatted(.dateTime.month(.abbreviated).day().year())
+            }
+        }
+
+        var logTitle: String {
+            switch daysBack {
+            case 0: "Log Effort"
+            case 1: "Log for yesterday"
+            default: "Log for \(title)"
+            }
+        }
+
+        var detail: String {
+            switch daysBack {
+            case 0: date.formatted(.dateTime.weekday(.wide).month(.wide).day())
+            case 1: date.formatted(.dateTime.weekday(.wide).month(.wide).day().year())
+            default: date.formatted(.dateTime.weekday(.wide))
+            }
+        }
+    }
+}

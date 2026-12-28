@@ -2,7 +2,7 @@ import SwiftData
 import SwiftUI
 
 /// One cluster's collapsible today-card. Folded, the cluster compresses to
-/// one quiet line — plus its intention rows, which never fold. Tapping the
+/// a compact summary — plus its intention rows, which never fold. Tapping the
 /// header (or its chevron) expands the cluster inline into its full card;
 /// the expansion is per-cluster and transient (see `TodayClusterSections`).
 /// Logging also remains reachable without expanding through Today's Log Effort.
@@ -77,6 +77,7 @@ extension ClusterCollapsedCard {
             bottomPadding: cluster.intentions.isEmpty ? 12 : 10
         ) {
             statusLine
+            Spacer(minLength: 0)
             Image(systemName: "chevron.down")
                 .font(.caption2.weight(.semibold))
                 .foregroundStyle(.secondary)
@@ -87,9 +88,8 @@ extension ClusterCollapsedCard {
 // MARK: - Status Line
 
 extension ClusterCollapsedCard {
-    /// The folded cluster's one-line reading of where the day stands.
-    @ViewBuilder
-    private var statusLine: some View {
+    /// The folded cluster's reading of where the day stands.
+    @ViewBuilder private var statusLine: some View {
         switch cluster.state {
         case .done:
             doneStatus
@@ -118,17 +118,16 @@ extension ClusterCollapsedCard {
             Text(TodayGrouping.doneSummary(for: cluster.metrics, now: day))
                 .font(.caption2)
                 .foregroundStyle(.primary)
-                .lineLimit(1)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 
-    @ViewBuilder
-    private var restingStatus: some View {
+    @ViewBuilder private var restingStatus: some View {
         if let date = TodayGrouping.nextGoalDate(for: cluster.metrics, now: day) {
             Text("resting until \(date.formatted(.dateTime.weekday(.wide)))")
                 .font(.caption2)
                 .foregroundStyle(.primary)
-                .lineLimit(1)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 
@@ -147,7 +146,7 @@ extension ClusterCollapsedCard {
         }
         return line
             .font(.caption2)
-            .lineLimit(1)
+            .fixedSize(horizontal: false, vertical: true)
     }
 
     /// The day's mirrored figure when the stub holds a single health metric;
