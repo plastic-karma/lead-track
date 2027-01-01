@@ -166,7 +166,7 @@ final class ObsidianSyncService {
         saveObserver = NotificationCenter.default.addObserver(
             forName: ModelContext.didSave, object: nil, queue: .main
         ) { [weak self] _ in
-            Task { @MainActor in self?.scheduleSync() }
+            Task { @MainActor [weak self] in self?.scheduleSync() }
         }
     }
 

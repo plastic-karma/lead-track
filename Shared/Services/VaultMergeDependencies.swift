@@ -52,7 +52,7 @@ struct VaultMergeDependencies {
 
     private static func references(_ value: VaultValue?) throws -> Set<String> {
         guard let value, value != .null else { return [] }
-        if case let .array(values) = value { return try Set(values.map(String.decodeVault)) }
+        if case .array = value { return try Set([String].decodeVault(value)) }
         return try [String.decodeVault(value)]
     }
 
