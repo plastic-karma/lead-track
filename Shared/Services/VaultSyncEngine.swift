@@ -22,28 +22,59 @@ final class VaultSyncEngine {
         state = try persistence.load(destination: self.configuration.identity)
     }
 
-    func synchronize(resolutions: [String: VaultResolution] = [:]) async throws -> VaultSyncOutcome {
+    func synchronize() async throws -> VaultSyncOutcome {
         guard !running else { throw VaultError.conflict("A vault sync is already in progress.") }
         running = true
         defer { running = false }
         try Task.checkCancellation()
-        if state.pending?.published == true {
-            var outcome = try finish(resolutions: resolutions)
-            outcome.needsSync = outcome.conflicts.isEmpty
-            return outcome
+        do {
+            if state.pending?.published == true {
+                var outcome = try finish()
+                outcome.needsSync = true
+                return outcome
+            }
+            return try await synchronizeBranch()
+        } catch VaultError.branchChanged {
+            // GitHub rejected the conditional write. Refetch after the normal debounce.
+            state.pending = nil
+            try persistence.save(state)
+            return VaultSyncOutcome(needsSync: true)
+        } catch let failure as VaultSyncFailure {
+            // The optimistic apply guard found a newer save. Recheck the published
+            // transaction on the next pass without publishing it a second time.
+            guard failure.stage == .localApply, case .conflict = failure.underlying else { throw failure }
+            return VaultSyncOutcome(needsSync: true)
         }
+    }
+
+    private func synchronizeBranch() async throws -> VaultSyncOutcome {
         let snapshot = try await fetchSnapshot()
         try Task.checkCancellation()
         let remoteGraph = try ObsidianVaultCodec.decode(snapshot.files.mapValues(\.data), folder: configuration.folder)
-        try checkTrackedNotes(remoteGraph, snapshot: snapshot)
+        try checkTrackedNotes(remoteGraph, snapshot: snapshot, tracked: state.baseline)
         if var pending = state.pending, pending.target == remoteGraph {
             pending.files = snapshot.files
             pending.published = true
             state.pending = pending
             try persistence.save(state)
-            return try finish(resolutions: resolutions)
+            return try finish()
         }
-        return try await reconcile(remoteGraph, snapshot: snapshot, resolutions: resolutions)
+        try await recoverPublication(before: snapshot, remoteGraph: remoteGraph)
+        return try await reconcile(remoteGraph, snapshot: snapshot)
+    }
+
+    private func recoverPublication(before snapshot: VaultRemoteSnapshot, remoteGraph: VaultGraph) async throws {
+        // Only a confirmed publication lets us treat a subsequent remote deletion
+        // as a deletion of a new local record. Older journals lack this evidence.
+        guard let pending = state.pending, let head = pending.expectedHead, head != snapshot.headSHA,
+              try await remote.didPublish(transactionID: pending.transactionID, after: head, through: snapshot.headSHA)
+        else { return }
+        try checkTrackedNotes(remoteGraph, snapshot: snapshot, tracked: pending.target)
+        // Acknowledge before attempting another write, so a second interruption
+        // or a rejected write cannot lose the recovered common ancestor.
+        state.pending?.published = true
+        try persistence.save(state)
+        _ = try finish()
     }
 
     private func fetchSnapshot() async throws -> VaultRemoteSnapshot {
@@ -65,8 +96,10 @@ final class VaultSyncEngine {
         return snapshot
     }
 
-    private func checkTrackedNotes(_ graph: VaultGraph, snapshot: VaultRemoteSnapshot) throws {
-        for record in state.baseline.records.values
+    private func checkTrackedNotes(
+        _ graph: VaultGraph, snapshot: VaultRemoteSnapshot, tracked: VaultGraph
+    ) throws {
+        for record in tracked.records.values
             where graph.records[record.id] == nil && snapshot.files[record.path] != nil
         {
             throw VaultError.invalid(
@@ -77,35 +110,37 @@ final class VaultSyncEngine {
     }
 
     private func reconcile(
-        _ remoteGraph: VaultGraph, snapshot: VaultRemoteSnapshot, resolutions: [String: VaultResolution]
+        _ remoteGraph: VaultGraph, snapshot: VaultRemoteSnapshot
     ) async throws -> VaultSyncOutcome {
-        let local = try atStage(.localSnapshot) { try capture().normalized }
-        var merger = VaultMerge(resolutions: resolutions)
-        var result = try merger.merge(base: state.baseline, local: local, remote: remoteGraph)
-        if let pending = state.pending {
-            let recovery = VaultUncertainPublication(
-                baseline: state.baseline, target: pending.target, resolutions: resolutions
+        let local = try atStage(.localSnapshot) { try capture() }
+        let target = try atStage(.syncSnapshot) {
+            let merged = try local.snapshot.merge(
+                base: state.baseline,
+                normalized: local.normalized,
+                remote: remoteGraph
             )
-            result = recovery.reconcile(result, local: local, remote: remoteGraph)
+            return try VaultPublicationLinks.rewrite(merged, folder: configuration.folder)
         }
-        guard result.conflicts.isEmpty else { return VaultSyncOutcome(conflicts: result.conflicts) }
-        let target = try VaultPublicationLinks.rewrite(result.graph, folder: configuration.folder)
         let projection = try atStage(.syncSnapshot) {
             try VaultModelCodec.export(VaultModelCodec.materialize(target))
         }
         let plan = try VaultSyncPlan(graph: target, remoteGraph: remoteGraph, snapshot: snapshot)
-        state.pending = VaultPendingSync(source: local, target: target, projection: projection, files: plan.files)
-        state.pending?.published = plan.changes.isEmpty
+        let pending = VaultPendingSync(
+            source: local.normalized, target: target, projection: projection, files: plan.files,
+            published: plan.changes.isEmpty, expectedHead: snapshot.headSHA
+        )
+        state.pending = pending
         try persistence.save(state)
         try Task.checkCancellation()
-        if !plan.changes.isEmpty { _ = try await remote.commit(changes: plan.changes, onto: snapshot) }
-        state.pending?.published = true
-        try persistence.save(state)
-        try Task.checkCancellation()
-        return try finish(resolutions: [:])
+        if !plan.changes.isEmpty {
+            _ = try await remote.commit(changes: plan.changes, onto: snapshot, transactionID: pending.transactionID)
+            state.pending?.published = true
+            try persistence.save(state)
+        }
+        return try finish()
     }
 
-    private func finish(resolutions: [String: VaultResolution]) throws -> VaultSyncOutcome {
+    private func finish() throws -> VaultSyncOutcome {
         try Task.checkCancellation()
         guard let pending = state.pending else { return VaultSyncOutcome(date: state.lastSyncedAt) }
         if try store.appliedTransaction(destination: state.destination) == pending.transactionID {
@@ -113,24 +148,27 @@ final class VaultSyncEngine {
             return VaultSyncOutcome(needsSync: true, date: state.lastSyncedAt)
         }
         let current = try atStage(.localRecheck) { try capture() }
-        var merger = VaultMerge(resolutions: resolutions)
-        let result = try merger.merge(base: pending.source, local: current.normalized, remote: pending.target)
-        guard result.conflicts.isEmpty else { return VaultSyncOutcome(conflicts: result.conflicts) }
-        if result.graph != current.normalized {
-            let transaction = VaultApplyTransaction(id: pending.transactionID, destination: state.destination)
-            try atStage(.localApply) {
-                try store.apply(result.graph, expecting: current.raw, transaction: transaction)
+        let result = try atStage(.localApply) {
+            let merged = try current.snapshot.merge(
+                base: pending.source, normalized: current.normalized, remote: pending.target
+            )
+            if merged != current.normalized {
+                let transaction = VaultApplyTransaction(id: pending.transactionID, destination: state.destination)
+                try store.apply(merged, expecting: current.snapshot.raw, transaction: transaction)
             }
+            return merged
         }
         try acknowledge(pending)
-        return VaultSyncOutcome(needsSync: result.graph != pending.target, date: state.lastSyncedAt)
+        return VaultSyncOutcome(needsSync: result != pending.target, date: state.lastSyncedAt)
     }
 
-    private func capture() throws -> (raw: VaultGraph, normalized: VaultGraph) {
-        let raw = try store.snapshot()
-        var normalized = VaultLocalChanges.overlay(snapshot: raw, base: state.baseline, projection: state.projection)
+    private func capture() throws -> (snapshot: VaultLocalSnapshot, normalized: VaultGraph) {
+        let snapshot = try store.snapshotForSync()
+        var normalized = VaultLocalChanges.overlay(
+            snapshot: snapshot.raw, base: state.baseline, projection: state.projection
+        )
         normalized.attachmentRoot = configuration.folder
-        return (raw, normalized)
+        return (snapshot, normalized)
     }
 
     private func atStage<Value>(_ stage: VaultSyncFailure.Stage, _ operation: () throws -> Value) throws -> Value {

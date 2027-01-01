@@ -13,10 +13,13 @@ struct SwiftDataVaultStore {
     }
 
     func snapshot() throws -> VaultGraph {
-        let models = try fetchModels()
-        let graph = try VaultModelCodec.export(models)
+        try snapshotForSync().raw
+    }
+
+    func snapshotForSync() throws -> VaultLocalSnapshot {
+        let snapshot = try VaultLocalSnapshot(fetchModels())
         if context.hasChanges { try context.save() }
-        return graph
+        return snapshot
     }
 
     func appliedTransaction(destination: String) throws -> UUID? {

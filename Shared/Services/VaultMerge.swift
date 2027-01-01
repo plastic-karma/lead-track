@@ -1,133 +1,92 @@
 import Foundation
 
-enum VaultConflictContent: Equatable {
-    case record(VaultRecord)
-    case value(VaultValue)
-    case text(String)
-    case attachment(Data)
-
-    var summary: String {
-        switch self {
-        case let .record(record): Self.recordSummary(record)
-        case let .text(text): text
-        case let .attachment(data): "Attachment (\(data.count.formatted()) bytes)"
-        case let .value(value): value.summary
-        }
-    }
-
-    private static func recordSummary(_ record: VaultRecord) -> String {
-        let properties = record.fields.keys.sorted().map { "\($0): \(record.fields[$0]?.summary ?? "")" }
-        return ([record.label, record.path] + properties + [record.body]).joined(separator: "\n")
-    }
-}
-
-extension VaultValue {
-    var summary: String {
-        switch self {
-        case let .string(value), let .raw(value): value
-        case let .number(value): value.formatted()
-        case let .bool(value): value ? "true" : "false"
-        case let .array(values): values.map(\.summary).joined(separator: ", ")
-        case .null: "Empty"
-        }
-    }
-}
-
-struct VaultConflict: Equatable, Identifiable {
-    var id: String
-    var label: String
-    var local: VaultConflictContent?
-    var remote: VaultConflictContent?
-}
-
-struct VaultResolution: Equatable {
-    enum Choice: Equatable { case local, remote }
-    var conflict: VaultConflict
-    var choice: Choice
-}
-
-struct VaultMergeResult {
-    var graph: VaultGraph
-    var conflicts: [VaultConflict]
-}
-
-/// No clocks or last-writer-wins: a common ancestor distinguishes edits from absence.
+/// Merge each property against the last common version. The phone breaks ties
+/// (including corrected Health totals), while Obsidian owns note paths and YAML order.
 struct VaultMerge {
-    var resolutions: [String: VaultResolution] = [:]
-    private(set) var conflicts: [VaultConflict] = []
+    private let base: VaultGraph
+    private let local: VaultGraph
+    private let remote: VaultGraph
 
-    mutating func merge(base: VaultGraph, local: VaultGraph, remote: VaultGraph) throws -> VaultMergeResult {
+    static func merge(base: VaultGraph, local: VaultGraph, remote: VaultGraph) throws -> VaultGraph {
+        let merger = VaultMerge(base: base, local: local, remote: remote)
         var result = VaultGraph(attachmentRoot: remote.attachmentRoot)
-        let identities = Set(base.records.keys).union(local.records.keys).union(remote.records.keys)
-        for id in identities.sorted(by: { $0.uuidString < $1.uuidString }) {
-            result.records[id] = try record(base.records[id], local.records[id], remote.records[id])
+        for id in Set(local.records.keys).union(remote.records.keys) {
+            result.records[id] = try merger.record(id)
         }
-        let paths = Set(base.attachments.keys).union(local.attachments.keys).union(remote.attachments.keys)
-        for path in paths.sorted() {
-            result.attachments[path] = choose(
-                base: base.attachments[path], local: local.attachments[path], remote: remote.attachments[path],
-                conflict: { VaultConflict(id: "attachment:\(path)", label: path, local: $0, remote: $1) },
-                content: VaultConflictContent.attachment
+        for path in Set(local.attachments.keys).union(remote.attachments.keys) {
+            result.attachments[path] = merger.choose(
+                base.attachments[path], local.attachments[path], remote.attachments[path]
             )
         }
-        return VaultMergeResult(graph: result, conflicts: conflicts)
-    }
-
-    private mutating func record(
-        _ base: VaultRecord?, _ local: VaultRecord?, _ remote: VaultRecord?
-    ) throws -> VaultRecord? {
-        guard let local, let remote else {
-            return choose(base: base, local: local, remote: remote, conflict: { left, right in
-                let item = local ?? remote ?? base
-                return VaultConflict(
-                    id: "record:\(item?.id.uuidString ?? "")", label: item?.label ?? "Deleted record",
-                    local: left, remote: right
-                )
-            }, content: VaultConflictContent.record)
-        }
-        guard local.kind == remote.kind, base == nil || base?.kind == local.kind else {
-            throw VaultError.invalid("A note changed type without changing its identity: \(remote.path).")
-        }
-        var result = remote
-        let keys = Set(base?.fields.keys ?? [:].keys).union(local.fields.keys).union(remote.fields.keys)
-        for key in keys.sorted() {
-            result.fields[key] = choose(
-                base: base?.fields[key], local: local.fields[key], remote: remote.fields[key],
-                conflict: { Self.fieldConflict(local, key, $0, $1) }, content: VaultConflictContent.value
-            )
-        }
-        result.body = choose(
-            base: base?.body, local: local.body, remote: remote.body,
-            conflict: { Self.fieldConflict(local, "description", $0, $1) }, content: VaultConflictContent.text
-        ) ?? ""
-        result.path = choose(
-            base: base?.path, local: local.path, remote: remote.path,
-            conflict: { Self.fieldConflict(local, "file path", $0, $1) }, content: VaultConflictContent.text
-        ) ?? remote.path
+        try VaultMergeDependencies.restore(in: &result, base: base, local: local, remote: remote)
         return result
     }
 
-    private static func fieldConflict(
-        _ record: VaultRecord, _ field: String, _ local: VaultConflictContent?, _ remote: VaultConflictContent?
-    ) -> VaultConflict {
-        VaultConflict(
-            id: "\(record.id.uuidString):\(field)", label: "\(record.label) — \(field)", local: local, remote: remote
-        )
+    private func record(_ id: UUID) throws -> VaultRecord? {
+        let ancestor = base.records[id]
+        let kind = ancestor?.kind ?? local.records[id]?.kind ?? remote.records[id]?.kind
+        for case let note? in [local.records[id], remote.records[id]] where note.kind != kind {
+            throw VaultError.invalid("A note changed type without changing its identity: \(note.path).")
+        }
+        guard let device = local.records[id], let vault = remote.records[id] else {
+            return try survivingRecord(id)
+        }
+        var result = vault
+        for key in Set(device.fields.keys).union(vault.fields.keys) {
+            result.fields[key] = try field(key, of: id)
+        }
+        // On first contact, an empty generated body carries no edit to vault prose.
+        result.body = device.body == (ancestor?.body ?? "") ? vault.body : device.body
+        return result
     }
 
-    private mutating func choose<Value: Equatable>(
-        base: Value?, local: Value?, remote: Value?,
-        conflict: (VaultConflictContent?, VaultConflictContent?) -> VaultConflict,
-        content: (Value) -> VaultConflictContent
-    ) -> Value? {
-        if local == remote { return local }
-        if local == base { return remote }
-        if remote == base { return local }
-        let item = conflict(local.map(content), remote.map(content))
-        if let resolution = resolutions[item.id], resolution.conflict == item {
-            return resolution.choice == .local ? local : remote
+    private func survivingRecord(_ id: UUID) throws -> VaultRecord? {
+        let survivor = local.records[id] == nil ? remote : local
+        guard let record = survivor.records[id], record == base.records[id] else { return survivor.records[id] }
+        // Editing just the bytes of a cover/photo is an edit to its owner, too.
+        guard let key = VaultAttachmentLinks.ownerField(record.kind),
+              let path = try VaultAttachmentLinks.path(record.fields[key], graph: survivor),
+              survivor.attachments[path] != base.attachments[path] else { return nil }
+        return record
+    }
+
+    private func field(_ key: String, of id: UUID) throws -> VaultValue? {
+        let original = base.records[id]?.fields[key]
+        let device = local.records[id]?.fields[key]
+        let vault = remote.records[id]?.fields[key]
+        guard device != original, vault != original, device != vault else { return choose(original, device, vault) }
+        if key == "aliases" { return vault }
+        if base.records[id] == nil, device == .null { return vault }
+        guard local.records[id]?.kind == .aspiration, key == "metrics" || key == "projects" else {
+            return device ?? vault
         }
-        conflicts.append(item)
-        return local
+        return try membership(original, device, vault)
+    }
+
+    private func membership(_ original: VaultValue?, _ device: VaultValue?, _ vault: VaultValue?) throws -> VaultValue {
+        // Resolve membership by identity so a rename or link label cannot add a duplicate.
+        let previous = try members(original, in: base)
+        let left = try members(device, in: local)
+        let right = try members(vault, in: remote)
+        let oldIDs = Set(previous.map(\.id))
+        let localIDs = Set(left.map(\.id))
+        let remoteIDs = Set(right.map(\.id))
+        let kept = right.filter { !oldIDs.contains($0.id) || localIDs.contains($0.id) }
+        let added = left.filter { !oldIDs.contains($0.id) && !remoteIDs.contains($0.id) }
+        return .array((kept + added).map(\.value))
+    }
+
+    private func members(_ field: VaultValue?, in graph: VaultGraph) throws -> [(id: UUID, value: VaultValue)] {
+        guard let field, field != .null else { return [] }
+        guard case let .array(values) = field else { throw VaultError.invalid("Expected a relationship list") }
+        let links = VaultModelLinks(graph: graph, models: VaultModels())
+        return try values.map { try (links.id($0), $0) }
+    }
+
+    /// An uncontested deletion propagates. An edit competing with deletion survives.
+    private func choose<Value: Equatable>(_ original: Value?, _ device: Value?, _ vault: Value?) -> Value? {
+        if device == original { return vault }
+        if vault == original { return device }
+        return device ?? vault
     }
 }

@@ -53,12 +53,6 @@ nonisolated struct VaultRecord: Codable, Equatable, Identifiable {
         self.propertyOrder = propertyOrder
     }
 
-    var label: String {
-        if case let .string(title) = fields["title"] { return title }
-        if case let .string(name) = fields["name"] { return name }
-        return "\(kind.rawValue) \(id.uuidString.prefix(8))"
-    }
-
     /// Property order preserves YAML anchors, but reordering properties alone is not an app edit.
     static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.id == rhs.id && lhs.kind == rhs.kind && lhs.fields == rhs.fields
@@ -75,10 +69,12 @@ nonisolated struct VaultGraph: Codable, Equatable {
 nonisolated enum VaultError: Error, LocalizedError {
     case invalid(String)
     case conflict(String)
+    case branchChanged
     case remote(String)
 
     var errorDescription: String? {
         switch self {
+        case .branchChanged: "The GitHub branch changed during sync. LeadStone will retry automatically."
         case let .invalid(message), let .conflict(message), let .remote(message): message
         }
     }
@@ -102,5 +98,8 @@ nonisolated struct VaultFileChange {
 
 protocol VaultRemote: Sendable {
     func fetch(cached: [String: VaultRemoteFile]) async throws -> VaultRemoteSnapshot
-    func commit(changes: [VaultFileChange], onto snapshot: VaultRemoteSnapshot) async throws -> String
+    func commit(
+        changes: [VaultFileChange], onto snapshot: VaultRemoteSnapshot, transactionID: UUID
+    ) async throws -> String
+    func didPublish(transactionID: UUID, after head: String, through currentHead: String) async throws -> Bool
 }

@@ -12,8 +12,8 @@ appStoreConnect:
   appID: "6761788241"
   locale: en-US
   testNotes: >-
-    Browse to yesterday and an older date. Check the heading and Log button
-    agree with the day in the sheet. Try Log +1 twice with haptics off and
-    undo once. Confirm the first count remains and VoiceOver reads the new
-    total. Check fractional units and long group names at large text sizes.
-    Verify binary habits, timers, widgets, sharing, Watch and vault sync.
+    Check automatic Obsidian sync using a test vault. Edit the same metric
+    on the phone and in the vault, then push the vault change. Confirm the
+    phone value wins, separate note edits survive and no merge prompt appears.
+    Check a Health refresh during sync, then reopen the app and verify each
+    day has a single total. Confirm later changes still sync automatically.

@@ -8,22 +8,24 @@ import Testing
 extension GitHubVaultClientTests {
     @Test
     @MainActor
-    func interruptedPublicationReusesBlobsAcrossConflictedRestarts() async throws {
+    func interruptedPublicationReusesBlobsAndRetriesWithoutUserInput() async throws {
         let fixture = try VaultCacheFixture()
         let session = try GitHubVaultStub.session(replies: fixture.replies())
         defer { session.invalidateAndCancel() }
-        let first = try await fixture.synchronize(session: session)
-        let second = try await fixture.synchronize(session: session)
-        #expect(first.conflicts.map(\.local) == [.record(fixture.localRecord)])
-        #expect(first.conflicts.map(\.remote) == [.record(fixture.remoteRecord)])
-        #expect(second.conflicts == first.conflicts)
-        let downloads = GitHubVaultStub.recordedRequests.filter { $0.url?.path.contains("/blobs/") == true }
-        #expect(downloads.count == 1)
-        #expect(downloads.first?.url?.path.hasSuffix(GitHubVaultFixture.blob) == true)
-        #expect(GitHubVaultStub.recordedRequests.allSatisfy { $0.httpMethod == "GET" })
+        await #expect(throws: VaultError.self) { _ = try await fixture.synchronize(session: session) }
         #expect(fixture.persistence.state?.baseline == fixture.baseline)
         #expect(fixture.persistence.state?.lastSyncedAt == fixture.instant)
         #expect(fixture.persistence.state?.pending?.published == false)
+        let second = try await fixture.synchronize(session: session)
+        #expect(!second.needsSync)
+        #expect(second.date != nil)
+        let downloads = GitHubVaultStub.recordedRequests.filter { $0.url?.path.contains("/blobs/") == true }
+        #expect(downloads.count == 1)
+        #expect(downloads.first?.url?.path.hasSuffix(GitHubVaultFixture.blob) == true)
+        #expect(GitHubVaultStub.remainingReplies == 0)
+        #expect(fixture.persistence.state?.baseline.records[fixture.localRecord.id] == fixture.localRecord)
+        #expect(fixture.persistence.state?.lastSyncedAt == second.date)
+        #expect(fixture.persistence.state?.pending == nil)
         #expect(fixture.store.models.aspirations.first?.title == "Phone edit")
     }
 }
@@ -77,7 +79,9 @@ private struct VaultCacheFixture {
             + files.map { Fixture.entry($0.key, sha: $0.value.sha, size: $0.value.data.count) }
         let fetch = try Fixture.headReplies() + Fixture.treeReplies(entries)
         let missing = try #require(files[remoteRecord.path])
-        return try fetch + [Fixture.blobReply(missing.sha, data: missing.data)] + fetch
+        let failed = try GitHubVaultStub.Reply("/graphql", [:], method: "POST", status: 503)
+        let first = try fetch + [Fixture.blobReply(missing.sha, data: missing.data)] + Fixture.headReplies() + [failed]
+        return try first + fetch + Fixture.headReplies() + [Fixture.commitReply(Fixture.other)]
     }
 
     private static func remoteFiles(_ graph: VaultGraph, changedPath: String) throws -> [String: VaultRemoteFile] {

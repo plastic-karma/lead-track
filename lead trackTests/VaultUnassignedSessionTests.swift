@@ -125,7 +125,7 @@ struct VaultUnassignedSessionTests {
         let remote = VaultTestRemote()
         let persistence = VaultTestState()
         let result = try await makeEngine(local, remote, persistence).synchronize()
-        #expect(result.conflicts.isEmpty && !result.needsSync)
+        #expect(result.date != nil && !result.needsSync)
         let published = try await remote.graph()
         #expect(try VaultModelCodec.export(VaultModelCodec.materialize(published)) == before)
         #expect(published.records[id]?.fields["metric"] == .null)
@@ -137,7 +137,7 @@ struct VaultUnassignedSessionTests {
         #expect(persistence.state?.pending == nil)
         let revision = try await remote.fetch(cached: [:]).headSHA
         let second = try await makeEngine(local, remote, persistence).synchronize()
-        #expect(second.conflicts.isEmpty && !second.needsSync)
+        #expect(second.date != nil && !second.needsSync)
         #expect(try await remote.fetch(cached: [:]).headSHA == revision)
         #expect(try await remote.graph() == published)
         #expect(try local.snapshot() == before)

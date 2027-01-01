@@ -20,10 +20,15 @@ final class VaultTestLocalStore: VaultLocalStore {
             createdAt: Date(timeIntervalSince1970: 1_750_000_000)
         )
     ])
+    var beforeNextApply: (() -> Void)?
     private var receipts: [String: UUID] = [:]
 
     func snapshot() throws -> VaultGraph {
-        try VaultModelCodec.export(models)
+        try snapshotForSync().raw
+    }
+
+    func snapshotForSync() throws -> VaultLocalSnapshot {
+        try VaultLocalSnapshot(models)
     }
 
     func appliedTransaction(destination: String) throws -> UUID? {
@@ -31,6 +36,8 @@ final class VaultTestLocalStore: VaultLocalStore {
     }
 
     func apply(_ graph: VaultGraph, expecting expected: VaultGraph, transaction: VaultApplyTransaction) throws {
+        beforeNextApply?()
+        beforeNextApply = nil
         guard try snapshot() == expected else { throw VaultError.conflict("Concurrent local edit") }
         models = try VaultModelCodec.apply(graph, to: models)
         receipts[transaction.destination] = transaction.id
@@ -57,6 +64,7 @@ final class VaultTestState: VaultStatePersistence {
 actor VaultTestRemote: VaultRemote {
     private var files: [String: VaultRemoteFile] = [:]
     private var revision = 0
+    private var publications: [UUID: String] = [:]
     private var loseAcknowledgment = false
     private var onCommit: (@Sendable () async -> Void)?
 
@@ -72,12 +80,19 @@ actor VaultTestRemote: VaultRemote {
         VaultRemoteSnapshot(headSHA: String(revision), treeSHA: String(revision), files: files)
     }
 
-    func commit(changes: [VaultFileChange], onto snapshot: VaultRemoteSnapshot) async throws -> String {
-        guard snapshot.headSHA == String(revision) else { throw VaultError.conflict("Stale revision") }
+    func didPublish(transactionID: UUID, after head: String, through _: String) -> Bool {
+        publications[transactionID] == head
+    }
+
+    func commit(
+        changes: [VaultFileChange], onto snapshot: VaultRemoteSnapshot, transactionID: UUID
+    ) async throws -> String {
         if let onCommit {
             self.onCommit = nil
             await onCommit()
         }
+        guard snapshot.headSHA == String(revision) else { throw VaultError.branchChanged }
+        publications[transactionID] = snapshot.headSHA
         revision += 1
         for change in changes {
             files[change.path] = change.data.map { VaultRemoteFile(sha: String(revision), data: $0) }

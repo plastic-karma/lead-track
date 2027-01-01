@@ -28,23 +28,47 @@ actor GitHubVaultClient: VaultRemote {
         return VaultRemoteSnapshot(headSHA: head.sha, treeSHA: head.tree.sha, files: files)
     }
 
-    func commit(changes: [VaultFileChange], onto snapshot: VaultRemoteSnapshot) async throws -> String {
+    func commit(
+        changes: [VaultFileChange], onto snapshot: VaultRemoteSnapshot, transactionID: UUID = UUID()
+    ) async throws -> String {
         let api = try beginOperation()
         defer { operationInProgress = false }
         try GitHubVaultLimits.validateSHA(snapshot.headSHA)
         try GitHubVaultLimits.validateSHA(snapshot.treeSHA)
         let head = try await api.head()
         guard head.sha == snapshot.headSHA, head.tree.sha == snapshot.treeSHA else {
-            throw VaultError.conflict("The GitHub branch changed. Sync again to merge the remote changes.")
+            throw VaultError.branchChanged
         }
         let index = try await repositoryIndex(rootSHA: head.tree.sha, api: api)
         try index.validate(changes, snapshot: snapshot)
         let effective = changes.filter { $0.data != snapshot.files[$0.path]?.data }
         guard !effective.isEmpty else { return head.sha }
         // expectedHeadOid is checked by GitHub in the same mutation that publishes every file.
-        let newCommit = try await api.createCommit(changes: effective, expectedHead: snapshot.headSHA)
+        let newCommit = try await api.createCommit(
+            changes: effective, expectedHead: snapshot.headSHA, transactionID: transactionID
+        )
         cachedIndex = nil
         return newCommit
+    }
+
+    /// A conditional publication can only be a direct, single-parent child of the fetched head.
+    /// Bound the first-parent walk so recovery stays cheap even on a busy branch.
+    func didPublish(transactionID: UUID, after head: String, through currentHead: String) async throws -> Bool {
+        let api = try beginOperation()
+        defer { operationInProgress = false }
+        try GitHubVaultLimits.validateSHA(head)
+        guard head != currentHead else { return false }
+        let message = GitHubVaultCommitMutation.Message(transactionID: transactionID)
+        var sha = currentHead
+        for _ in 0 ..< 10 {
+            let commit = try await api.commit(at: sha)
+            guard let parents = commit.parents, let parent = parents.first else { return false }
+            if parent.sha == head {
+                return parents.count == 1 && commit.message?.trimmingCharacters(in: .newlines) == message.text
+            }
+            sha = parent.sha
+        }
+        return false
     }
 
     private func beginOperation() throws -> GitHubVaultAPI {

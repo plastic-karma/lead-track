@@ -80,7 +80,7 @@ struct GitHubVaultClientTests {
                 onto: snapshot
             )
             Issue.record("Expected a stale-head conflict")
-        } catch VaultError.conflict {}
+        } catch VaultError.branchChanged {}
         #expect(GitHubVaultStub.recordedRequests.allSatisfy { $0.httpMethod == "GET" })
     }
 
@@ -98,16 +98,14 @@ struct GitHubVaultClientTests {
         do {
             _ = try await client.commit(changes: [VaultFileChange(path: "new.md", data: Data())], onto: snapshot)
             Issue.record("Expected a conditional-publication conflict")
-        } catch let VaultError.conflict(message) {
-            #expect(!message.contains("test-token") && !message.contains("private server body"))
-        }
+        } catch VaultError.branchChanged {}
         #expect(branch.head == concurrentHead)
         #expect(branch.publishedCount == 0)
         #expect(GitHubVaultStub.recordedRequests.filter { $0.httpMethod != "GET" }.count == 1)
         #expect(GitHubVaultStub.remainingReplies == 0)
     }
 
-    @Test(arguments: ["FORBIDDEN", "RATE_LIMITED", "UNPROCESSABLE", "UNKNOWN"])
+    @Test(arguments: ["FORBIDDEN", "RATE_LIMITED", "UNPROCESSABLE", "UNKNOWN", "STALE_DATA"])
     func graphQLErrorsAtHTTP200AreSanitizedAndNeverAcknowledged(_ type: String) async throws {
         let reply: [String: Any] = [
             "data": ["createCommitOnBranch": ["commit": ["oid": Fixture.other]]],
