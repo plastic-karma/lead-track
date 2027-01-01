@@ -277,8 +277,8 @@ iOS 26 despite the debugserver's printed connect hints.
 
 Actual source breakpoints were hit at `ObsidianSyncService.syncNow()` and
 `VaultSyncEngine.reconcile`; source stepping, backtraces, stop/resume, and detach
-were exercised. In a Debug app frame, Swift expressions `self.isEnabled`,
-`self.isSyncing`, and `self.conflicts.count` returned live values. The helper's
+were exercised. In a Debug app frame, Swift expressions `self.isEnabled`
+and `self.isSyncing` returned live values. The helper's
 SDK setup selects Darwin SwiftShims and CoreFoundation rather than Linux's
 host modules. Optimized builds can make local variables unavailable.
 Finish with LLDB `process detach`, then `quit`, and stop the server—not an

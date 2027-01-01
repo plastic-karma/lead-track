@@ -17,6 +17,8 @@ nonisolated struct GitHubVaultReference: Decodable {
 nonisolated struct GitHubVaultCommit: Decodable {
     let sha: String
     let tree: GitHubVaultObject
+    let parents: [GitHubVaultObject]?
+    let message: String?
 }
 
 nonisolated struct GitHubVaultTree: Decodable {
@@ -76,7 +78,7 @@ nonisolated struct GitHubVaultCommitMutation: Encodable {
     struct Input: Encodable {
         let branch: Branch
         let expectedHeadOid: String
-        let message = Message()
+        let message: Message
         let fileChanges: FileChanges
     }
 
@@ -87,6 +89,15 @@ nonisolated struct GitHubVaultCommitMutation: Encodable {
 
     struct Message: Encodable {
         let headline = "Sync LeadStone vault"
+        let body: String
+
+        init(transactionID: UUID) {
+            body = "LeadStone-Transaction: \(transactionID.uuidString)"
+        }
+
+        var text: String {
+            "\(headline)\n\n\(body)"
+        }
     }
 
     struct Addition: Encodable {
@@ -103,7 +114,7 @@ nonisolated struct GitHubVaultCommitMutation: Encodable {
         var deletions: [Deletion] = []
     }
 
-    init(configuration: VaultConfiguration, changes: [VaultFileChange], expectedHead: String) {
+    init(configuration: VaultConfiguration, changes: [VaultFileChange], expectedHead: String, transactionID: UUID) {
         var files = FileChanges()
         for change in changes {
             let path = "\(configuration.folder)/\(change.path)"
@@ -119,6 +130,7 @@ nonisolated struct GitHubVaultCommitMutation: Encodable {
                 branchName: configuration.branch
             ),
             expectedHeadOid: expectedHead,
+            message: Message(transactionID: transactionID),
             fileChanges: files
         ))
     }
@@ -147,8 +159,8 @@ nonisolated struct GitHubVaultCommitResult: Decodable {
 
     func commitOID() throws -> String {
         if let errors, !errors.isEmpty {
-            if errors.contains(where: { $0.type == "STALE_DATA" }) {
-                throw VaultError.conflict("The GitHub branch changed. Sync again to merge the remote changes.")
+            if data?.createCommitOnBranch?.commit == nil, errors.allSatisfy({ $0.type == "STALE_DATA" }) {
+                throw VaultError.branchChanged
             }
             throw VaultError.remote(
                 "GitHub rejected the atomic vault commit. Check Contents read/write permission, branch rules, and rate limits; sync again."

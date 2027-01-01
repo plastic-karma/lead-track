@@ -193,16 +193,25 @@ never overwritten, so their layouts and formulas can be customized.
 - Local changes remain usable offline. Sync uses a destination-specific durable
   journal, a three-way merge, and atomic Git commits tied to the fetched branch
   head; it never force-pushes over someone else's commit.
-- Completed downloads are cached across app restarts, even if conflicts or an
-  interrupted upload prevent sync from finishing. Known Git blob IDs in the
-  pending journal are reused; caching does not acknowledge an uncertain upload
-  or advance the merge baseline or last-completed time.
-- Independent property edits merge. Competing edits and delete-versus-edit
-  changes pause for explicit choices in Settings. Newer edits invalidate old
-  choices instead of silently applying them to different content.
-- Remote deletions propagate once relationships remain valid. Malformed notes,
-  broken required links, unsupported schema versions, unsafe paths, and partial
-  remote snapshots stop reconciliation rather than importing a partial graph.
+- Sync merges independent changes automatically, including edits made during
+  an upload. If both sides change the same field, description, or image, the
+  phone wins. Git history retains the previous vault version. Obsidian keeps
+  its filenames. Concurrent changes to an aspiration’s metrics and projects
+  merge by linked record ID.
+- A deletion propagates when the other side left the record unchanged.
+  Otherwise the edit survives, together with any parents or attachments it
+  still needs. Health-linked metrics retain the measurement type their local
+  source requires. If Health removes or rebuilds a mirrored day, an edit to
+  its old total cannot bring the deleted session back.
+- When the branch moves during a push, LeadStone fetches it again and retries
+  automatically. Completed downloads stay cached across restarts. If an upload
+  loses its acknowledgment, the app compares the vault with the pending data.
+  If they differ, it looks for the transaction ID in the ten most recent
+  first-parent commits. Without confirmation (including older journals), it
+  merges from the last acknowledged version. This protects unsent local edits
+  but can republish a record deleted after an unconfirmed upload.
+- LeadStone rejects malformed notes, broken required links, unsupported schema
+  versions, unsafe paths and incomplete remote snapshots before applying changes.
 - A local session can inherit its metric from its project. Export writes both
   links explicitly without changing the local session's ownership. Unassigned
   sessions remain unassigned. Conflicting owners, dangling or incorrectly typed

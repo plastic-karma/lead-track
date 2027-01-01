@@ -18,7 +18,6 @@ struct ObsidianSyncSettingsView: View {
                     .disabled(service.isEnabled || service.isSyncing || connectionInProgress)
                 if service.isEnabled {
                     VaultSyncActionsSection(service: service)
-                    VaultConflictsSection(service: service)
                 } else if let signIn {
                     GitHubSignInSection(
                         model: signIn, destination: $destination,
@@ -113,7 +112,8 @@ private struct VaultSyncActionsSection: View {
                 .disabled(service.isSyncing)
             Button("Disconnect GitHub", role: .destructive) { confirmingDisconnect = true }
         } footer: {
-            Text("Disconnecting stops sync and removes the token. Local records and repository files stay intact.")
+            Text("Changes merge automatically. If both sides edit the same field, this device’s value wins. "
+                + "Edits take priority over deletions. Disconnecting removes the token and keeps your files.")
         }
         .confirmationDialog("Disconnect GitHub?", isPresented: $confirmingDisconnect) {
             Button("Disconnect", role: .destructive) { Task { await service.disconnect() } }

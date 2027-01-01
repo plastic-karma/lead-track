@@ -12,8 +12,6 @@ final class ObsidianSyncService {
     private(set) var isEnabled = false
     private(set) var isSyncing = false
     private(set) var lastSyncedAt: Date?
-    private(set) var conflicts: [VaultConflict] = []
-    private(set) var resolutions: [String: VaultResolution] = [:]
     private(set) var errorMessage: String?
 
     @ObservationIgnored private var context: ModelContext?
@@ -25,10 +23,6 @@ final class ObsidianSyncService {
     @ObservationIgnored private var foregroundSyncPending = false
     private static let configurationKey = "obsidianVaultConfiguration"
     private static let enabledKey = "obsidianVaultEnabled"
-
-    var unresolvedCount: Int {
-        conflicts.filter { resolutions[$0.id]?.conflict != $0 }.count
-    }
 
     func activate(context: ModelContext) {
         guard self.context == nil, !LaunchArguments.isUITest else { return }
@@ -58,8 +52,6 @@ final class ObsidianSyncService {
             self.configuration = configuration
             self.engine = engine
             isEnabled = true
-            conflicts = []
-            resolutions = [:]
             syncNow()
             return true
         } catch {
@@ -75,8 +67,6 @@ final class ObsidianSyncService {
         operation?.cancel()
         await operation?.value
         engine = nil
-        conflicts = []
-        resolutions = [:]
         do {
             try VaultCredentialStore.remove()
             errorMessage = nil
@@ -104,11 +94,6 @@ final class ObsidianSyncService {
         operation = Task { await performSync() }
     }
 
-    func choose(_ choice: VaultResolution.Choice, for conflict: VaultConflict) {
-        guard !isSyncing, conflicts.contains(conflict) else { return }
-        resolutions[conflict.id] = VaultResolution(conflict: conflict, choice: choice)
-    }
-
     private func performSync() async {
         var needsSync = false
         defer {
@@ -121,17 +106,9 @@ final class ObsidianSyncService {
         do {
             try await prepareEngine()
             guard let engine else { throw VaultError.invalid("Reconnect GitHub to resume sync.") }
-            let outcome = try await engine.synchronize(resolutions: resolutions)
-            conflicts = outcome.conflicts
+            let outcome = try await engine.synchronize()
             lastSyncedAt = outcome.date ?? lastSyncedAt
             needsSync = outcome.needsSync
-            var validResolutions: [String: VaultResolution] = [:]
-            for conflict in conflicts {
-                if let resolution = resolutions[conflict.id], resolution.conflict == conflict {
-                    validResolutions[conflict.id] = resolution
-                }
-            }
-            resolutions = validResolutions
         } catch is CancellationError {
             // The durable journal resumes an interrupted commit on the next sync.
         } catch {
@@ -189,12 +166,12 @@ final class ObsidianSyncService {
         saveObserver = NotificationCenter.default.addObserver(
             forName: ModelContext.didSave, object: nil, queue: .main
         ) { [weak self] _ in
-            Task { @MainActor in self?.scheduleSync() }
+            Task { @MainActor [weak self] in self?.scheduleSync() }
         }
     }
 
     private func scheduleSync() {
-        guard isEnabled, isActive, !isSyncing, conflicts.isEmpty else { return }
+        guard isEnabled, isActive, !isSyncing else { return }
         debounce?.cancel()
         debounce = Task {
             do {

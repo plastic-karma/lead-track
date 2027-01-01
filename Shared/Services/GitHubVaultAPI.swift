@@ -11,17 +11,22 @@ nonisolated struct GitHubVaultAPI {
     func head() async throws -> GitHubVaultCommit {
         let reference: GitHubVaultReference = try await send(branchEndpoint("ref"))
         try validate(reference)
-        let commit: GitHubVaultCommit = try await send(["commits", reference.object.sha])
-        guard commit.sha == reference.object.sha else {
+        return try await commit(at: reference.object.sha)
+    }
+
+    func commit(at sha: String) async throws -> GitHubVaultCommit {
+        try GitHubVaultLimits.validateSHA(sha)
+        let commit: GitHubVaultCommit = try await send(["commits", sha])
+        guard commit.sha == sha else {
             throw VaultError.remote("GitHub returned a different branch commit.")
         }
         try GitHubVaultLimits.validateSHA(commit.tree.sha)
         return commit
     }
 
-    func createCommit(changes: [VaultFileChange], expectedHead: String) async throws -> String {
+    func createCommit(changes: [VaultFileChange], expectedHead: String, transactionID: UUID) async throws -> String {
         let mutation = GitHubVaultCommitMutation(
-            configuration: configuration, changes: changes, expectedHead: expectedHead
+            configuration: configuration, changes: changes, expectedHead: expectedHead, transactionID: transactionID
         )
         let encoder = JSONEncoder()
         encoder.outputFormatting = .withoutEscapingSlashes
@@ -131,7 +136,6 @@ nonisolated struct GitHubVaultAPI {
         guard reference.ref == "refs/heads/\(configuration.branch)", reference.object.type == "commit" else {
             throw VaultError.remote("GitHub returned a different branch reference.")
         }
-        try GitHubVaultLimits.validateSHA(reference.object.sha)
     }
 
     private func checkStatus(_ status: Int, endpoint: [String]) throws {

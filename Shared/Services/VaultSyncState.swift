@@ -33,6 +33,7 @@ struct VaultPendingSync: Codable {
     var projection: VaultGraph
     var files: [String: VaultRemoteFile]
     var published = false
+    var expectedHead: String?
 }
 
 struct VaultSyncState: Codable {
@@ -103,13 +104,12 @@ struct VaultApplyTransaction: Codable, Equatable {
 
 @MainActor
 protocol VaultLocalStore {
-    func snapshot() throws -> VaultGraph
+    func snapshotForSync() throws -> VaultLocalSnapshot
     func appliedTransaction(destination: String) throws -> UUID?
     func apply(_ graph: VaultGraph, expecting expected: VaultGraph, transaction: VaultApplyTransaction) throws
 }
 
 struct VaultSyncOutcome {
-    var conflicts: [VaultConflict] = []
     var needsSync = false
     var date: Date?
 }

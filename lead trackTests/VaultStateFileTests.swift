@@ -23,6 +23,20 @@ struct VaultStateFileTests {
     }
 
     @Test
+    func pendingUploadFromBeforeTransactionMarkersSurvivesUpgrade() throws {
+        let graph = VaultGraph()
+        let pending = VaultPendingSync(source: graph, target: graph, projection: graph, files: [:])
+        let original = VaultSyncState(destination: "owner/repo@main:folder", pending: pending)
+        let oldJournal = try JSONEncoder().encode(original)
+        let text = try #require(String(bytes: oldJournal, encoding: .utf8))
+        #expect(!text.contains("expectedHead"))
+        let recovered = try JSONDecoder().decode(VaultSyncState.self, from: oldJournal)
+        #expect(recovered.pending?.transactionID == pending.transactionID)
+        #expect(recovered.pending?.expectedHead == nil)
+        #expect(recovered.pending?.published == false)
+    }
+
+    @Test
     func corruptJournalNeverBecomesAnEmptyFirstSync() throws {
         let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }

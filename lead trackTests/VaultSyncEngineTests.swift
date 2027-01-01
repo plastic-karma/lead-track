@@ -57,7 +57,7 @@ struct VaultSyncEngineTests {
         local.models.aspirations.first?.detail = "A later offline edit"
         let restarted = try makeEngine(local, remote, persistence)
         let recovery = try await restarted.synchronize()
-        #expect(recovery.conflicts.isEmpty)
+        #expect(recovery.date != nil)
         #expect(recovery.needsSync)
         _ = try await restarted.synchronize()
         let uploaded = try await remote.graph()
@@ -102,7 +102,7 @@ struct VaultSyncEngineTests {
     }
 
     @Test
-    func lostAcknowledgmentFollowedByRemoteDeletionCannotResurrectSilently() async throws {
+    func lostAcknowledgmentHonorsLaterRemoteDeletion() async throws {
         let local = VaultTestLocalStore()
         let persistence = VaultTestState()
         let remote = VaultTestRemote()
@@ -113,12 +113,9 @@ struct VaultSyncEngineTests {
         try await remote.replaceGraph(VaultGraph())
         let restarted = try makeEngine(local, remote, persistence)
         let result = try await restarted.synchronize()
-        let conflict = try #require(result.conflicts.first)
-        #expect(conflict.remote == nil)
-        #expect(try await remote.graph().records.isEmpty)
-        _ = try await restarted.synchronize(
-            resolutions: [conflict.id: VaultResolution(conflict: conflict, choice: .remote)]
-        )
+        #expect(!result.needsSync)
+        #expect(result.date != nil)
+        #expect(persistence.state?.pending == nil)
         #expect(local.models.aspirations.isEmpty)
         #expect(try await remote.graph().records.isEmpty)
     }

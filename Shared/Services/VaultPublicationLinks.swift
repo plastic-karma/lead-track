@@ -54,7 +54,7 @@ enum VaultPublicationLinks {
         return counts
     }
 
-    private static func relationshipKeys(_ kind: VaultKind) -> [String] {
+    static func relationshipKeys(_ kind: VaultKind) -> [String] {
         switch kind {
         case .aspiration: ["metrics", "projects"]
         case .metric: []

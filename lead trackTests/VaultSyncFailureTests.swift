@@ -72,33 +72,79 @@ struct VaultSyncFailureTests {
     }
 
     @Test
-    func healthCapabilityRejectionRetainsPublishedLocalApply() async throws {
+    func onlyLinkedMetricsKeepTheirHealthMeasurementType() async throws {
+        let local = VaultTestLocalStore()
+        let metric = Metric(name: "Workouts", measurementType: .duration, healthSource: .workoutMinutes)
+        let manual = Metric(name: "Workouts", measurementType: .duration)
+        local.models = VaultModels(metrics: [metric, manual])
+        let remote = VaultTestRemote()
+        let persistence = VaultTestState()
+        let engine = try makeEngine(local, remote, persistence)
+        _ = try await engine.synchronize()
+        let id = try #require(metric.stableID)
+        let manualID = try #require(manual.stableID)
+        var graph = try await remote.graph()
+        graph.records[id]?.fields["measurement_type"] = MeasurementType.count.vaultValue
+        graph.records[id]?.body = "Updated in Obsidian"
+        graph.records[manualID]?.fields["measurement_type"] = MeasurementType.count.vaultValue
+        try await remote.replaceGraph(graph)
+        let outcome = try await engine.synchronize()
+        #expect(!outcome.needsSync)
+        #expect(metric.healthSource == .workoutMinutes)
+        #expect(metric.measurementType == .duration)
+        #expect(metric.metricDescription == "Updated in Obsidian")
+        #expect(manual.measurementType == .count)
+        let published = try await remote.graph()
+        #expect(published.records[id]?.fields["measurement_type"] == MeasurementType.duration.vaultValue)
+        #expect(published.records[id]?.fields["health_source"] == nil)
+        #expect(published.records[manualID] == graph.records[manualID])
+        #expect(persistence.state?.pending == nil)
+    }
+
+    @Test
+    func publishedHealthTypeChangeFromOlderJournalRecovers() async throws {
         let local = VaultTestLocalStore()
         let metric = Metric(name: "Workouts", measurementType: .duration, healthSource: .workoutMinutes)
         local.models = VaultModels(metrics: [metric])
         let remote = VaultTestRemote()
         let persistence = VaultTestState()
         _ = try await makeEngine(local, remote, persistence).synchronize()
-        let original = try local.snapshot()
         let id = try #require(metric.stableID)
-        var graph = try await remote.graph()
-        graph.records[id]?.fields["measurement_type"] = MeasurementType.count.vaultValue
-        try await remote.replaceGraph(graph)
-        let published = try await remote.graph()
-        let failure = try await failure(from: makeEngine(local, remote, persistence))
-        expectInvalidFailure(failure, stage: .localApply)
-        let pending = try #require(persistence.state?.pending)
-        #expect(pending.published)
-        let destination = try #require(persistence.state?.destination)
-        #expect(try local.appliedTransaction(destination: destination) != pending.transactionID)
-        #expect(local.models.metrics.first === metric)
-        #expect(metric.healthSource == .workoutMinutes)
-        #expect(try local.snapshot() == original)
-        metric.healthSourceRaw = nil
-        _ = try await makeEngine(local, remote, persistence).synchronize()
-        #expect(metric.measurementType == .count)
+        let original = try #require(persistence.state?.baseline)
+        var target = original
+        target.records[id]?.fields["measurement_type"] = MeasurementType.count.vaultValue
+        target.records[id]?.body = "A published edit"
+        try await remote.replaceGraph(target)
+        let projection = try VaultModelCodec.export(VaultModelCodec.materialize(target))
+        let snapshot = try await remote.fetch(cached: [:])
+        persistence.state?.pending = VaultPendingSync(
+            source: original, target: target, projection: projection, files: snapshot.files, published: true
+        )
+        let engine = try makeEngine(local, remote, persistence)
+        let recovered = try await engine.synchronize()
+        #expect(recovered.needsSync)
         #expect(persistence.state?.pending == nil)
-        #expect(try await remote.graph() == published)
+        #expect(metric.healthSource == .workoutMinutes)
+        #expect(metric.measurementType == .duration)
+        #expect(metric.metricDescription == "A published edit")
+        let next = try await engine.synchronize()
+        #expect(!next.needsSync)
+        let published = try await remote.graph()
+        #expect(published.records[id]?.fields["measurement_type"] == MeasurementType.duration.vaultValue)
+    }
+
+    @Test
+    func backfilledHealthMetricRejectsUnknownType() throws {
+        let metric = Metric(name: "Workouts", measurementType: .duration, healthSource: .workoutMinutes)
+        metric.stableID = nil
+        let snapshot = try VaultLocalSnapshot(VaultModels(metrics: [metric]))
+        let id = try #require(metric.stableID)
+        var graph = snapshot.raw
+        graph.records[id]?.fields["measurement_type"] = .string("unknown")
+        #expect(throws: VaultError.self) { try snapshot.protectHealth(in: &graph) }
+        graph.records[id] = nil
+        try snapshot.protectHealth(in: &graph)
+        #expect(graph.records.isEmpty)
     }
 
     @Test
